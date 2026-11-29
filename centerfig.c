@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include <ctype.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -9,6 +10,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#define MAX_DURATION (99LL * 3600 + 59 * 60 + 59)
+typedef enum timer_mode { countdown, stopwatch } timer_mode;
+static const long long WARN = 10;
+static const long long CRIT = 5;
+
 static volatile sig_atomic_t running = 1;
 static volatile sig_atomic_t resized = 1;
 static const char *msg = "Hello";
@@ -17,11 +23,60 @@ static struct termios orig;
 struct termios {
     tcflag_t c_iflag;   // input flags    (how incoming bytes are processed)
     tcflag_t c_oflag;   // output flags   (how outgoing bytes are processed)
-    tcflag_t c_cflag;   // control flags  (baud, data bits, parity... mostly serial)
-    tcflag_t c_lflag;   // local flags    (echo, canonical mode, signals)
+    tcflag_t c_cflag;   // control flags  (baud, data bits, parity... mostly
+serial) tcflag_t c_lflag;   // local flags    (echo, canonical mode, signals)
     cc_t     c_cc[NCCS];// special characters + read() timing (VMIN/VTIME)
 };
 */
+
+static int parse_time(const char *s, long *out) {
+  long f[3];
+  int n = 0;
+  const char *p = s;
+
+  for (;;) {
+    // Checking for a digit first rejects "", "-5", "+5", " 5" and empty
+    // fields like "1::30", which strtol on its own would accept or skip.
+    if (n == 3 || !isdigit((unsigned char)*p))
+      return -1;
+
+    char *end;
+    errno = 0;
+    long v = strtol(p, &end, 10);
+    if (errno == ERANGE || v > MAX_DURATION)
+      return -1;
+
+    f[n++] = v;
+    if (*end == '\0')
+      break;
+    if (*end != ':')
+      return -1; // trailing junk like "12abc"
+    p = end + 1;
+  }
+
+  long total;
+  switch (n) {
+  case 1:
+    total = f[0];
+    break;
+  case 2:
+    if (f[1] > 59)
+      return -1;
+    total = f[0] * 60 + f[1];
+    break;
+  default:
+    if (f[1] > 59 || f[2] > 59)
+      return -1;
+    total = f[0] * 3600 + f[1] * 60 + f[2];
+    break;
+  }
+
+  if (total < 1 || total > MAX_DURATION)
+    return -1;
+
+  *out = total;
+  return 0;
+}
 
 static void signal_handler(int signo) {
   switch (signo) {
@@ -123,24 +178,38 @@ static void draw(int rows, int cols) {
   fflush(stdout);
 }
 
-static void draw_timer(int rows, int cols, long long total) {
+static void draw_timer(int rows, int cols, long long total, timer_mode mode) {
+  char *color = "";
   int c_row = rows / 2;
   int c_col = (cols - 8) / 2 + 1;
   if (c_col < 1)
     c_col = 1;
+
+  if (mode == countdown) {
+    if (total <= CRIT) {
+      color = "\x1b[31m";
+    } else if (total <= WARN) {
+      color = "\x1b[33m";
+    } else {
+      color = "\x1b[32m";
+    }
+  }
   long long hours = total / 3600;
   long long mins = (total % 3600) / 60;
   long long secs = total % 60;
-  printf("\x1b[%d;%dH%02lld:%02lld:%02lld", c_row, c_col, hours, mins, secs);
+  printf("\x1b[%d;%dH%s%02lld:%02lld:%02lld\x1b[0m", c_row, c_col, color, hours,
+         mins, secs);
   fflush(stdout);
 }
 
 //===========================================================
 
 int main(void) {
-  int rows = 0 , cols = 0;
+  int rows = 0, cols = 0;
   char key;
   long long last_shown = -1;
+  timer_mode mode = countdown; // hardcoded for now
+  long long duration = 20;
 
   struct timespec start, now;
   //   struct timespec {
@@ -148,9 +217,10 @@ int main(void) {
   //     long   tv_nsec;  // nanoseconds (0 to 999,999,999)
   // };
 
-if (enter_raw_mode() == -1) return 1;
-if (setup_signals() == -1) return 1;
-
+  if (enter_raw_mode() == -1)
+    return 1;
+  if (setup_signals() == -1)
+    return 1;
 
   if (clock_gettime(CLOCK_MONOTONIC, &start)) {
     perror("clock_gettime");
@@ -164,20 +234,28 @@ if (setup_signals() == -1) return 1;
       return 1;
     }
     long long total = diff_ns(start, now) / 1000000000LL;
+    long long elapsed = total;
+
+    if (mode == countdown) {
+      elapsed = duration - total;
+    }
 
     if (resized) {
+      resized = 0;
       if (get_window_size(&rows, &cols) == -1)
         return 1;
 
       draw(rows, cols);
-
-      last_shown = -1;        // so it redraws in the next if
-      resized = 0;
+      last_shown = -1; // so it redraws in the next if
     }
 
-    if (total != last_shown) {
-      draw_timer(rows, cols, total);
-      last_shown = total;
+    if (mode == countdown && elapsed == 0) {
+      running = 0;
+    }
+
+    if (elapsed != last_shown) {
+      draw_timer(rows, cols, elapsed, mode);
+      last_shown = elapsed;
     }
 
     ssize_t n = read(STDIN_FILENO, &key, 1);
@@ -185,7 +263,6 @@ if (setup_signals() == -1) return 1;
       break;
     if (n == -1 && errno != EINTR)
       break; // real error
-
   }
   //=======================
   return 0;
