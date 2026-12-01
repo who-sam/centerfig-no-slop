@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #define MAX_DURATION (99LL * 3600 + 59 * 60 + 59)
+#define MESSAGE_OFFSET (3)
 
 typedef enum timer_mode {
     MODE_COUNTDOWN,
@@ -22,8 +23,6 @@ static const long long CRIT = 5;
 
 static volatile sig_atomic_t running = 1;
 static volatile sig_atomic_t resized = 1;
-static volatile sig_atomic_t redraw = 1;
-static volatile sig_atomic_t finished = 0;
 static const char *msg = "Hello";
 static struct termios orig;
 /*
@@ -175,18 +174,20 @@ static long long diff_ns(struct timespec start, struct timespec end) {
            (end.tv_nsec - start.tv_nsec);
 }
 
-static void draw(int rows, int cols) {
-    int c_row = rows / 2 + 3;
-    int c_col = (cols - (int)strlen(msg)) / 2 + 1;
-    if (c_col < 1)
-        c_col = 1;
+static void draw(int rows, int cols, int finished) {
+    int c_row = rows / 2 + MESSAGE_OFFSET;
     printf("\x1b[2J\x1b[H");
-    printf("\x1b[%d;%dH%s", c_row, c_col, msg);
-
     if (finished) {
         const char *quit = "time's up - press any key to quit";
         int q_col = (cols - (int)strlen(quit)) / 2 + 1;
+        if (q_col < 1)
+            q_col = 1;
         printf("\x1b[%d;%dH%s", c_row, q_col, quit);
+    } else {
+        int c_col = (cols - (int)strlen(msg)) / 2 + 1;
+        if (c_col < 1)
+            c_col = 1;
+        printf("\x1b[%d;%dH%s", c_row, c_col, msg);
     }
 
     fflush(stdout);
@@ -219,6 +220,7 @@ static void draw_timer(int rows, int cols, long long total, timer_mode mode) {
 //===========================================================
 
 int main(void) {
+    int redraw = 1, finished = 1;
     int rows = 0, cols = 0;
     char key;
     long long last_shown = -1;
@@ -265,12 +267,13 @@ int main(void) {
         }
 
         if (mode == MODE_COUNTDOWN && shown == 0 && !finished) {
+            printf("\a");
             finished = 1;
             redraw = 1;
         }
 
         if (redraw) {
-            draw(rows, cols);
+            draw(rows, cols, finished);
             redraw = 0;
             last_shown = -1; // so it redraws in the next if
         }
