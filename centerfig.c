@@ -10,16 +10,16 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MAX_DURATION (99LL * 3600 + 59 * 60 + 59)
-#define MESSAGE_OFFSET (3)
-
 typedef enum timer_mode {
     MODE_COUNTDOWN,
     MODE_STOPWATCH,
 } timer_mode;
 
-static const long long WARN = 10;
-static const long long CRIT = 5;
+#define MAX_DURATION (99LL * 3600 + 59 * 60 + 59)
+#define MESSAGE_OFFSET (3)
+
+static const long WARN = 10;
+static const long CRIT = 5;
 
 static volatile sig_atomic_t running = 1;
 static volatile sig_atomic_t resized = 1;
@@ -169,8 +169,8 @@ static int get_window_size(int *rows, int *cols) {
     return 0;
 }
 
-static long long diff_ns(struct timespec start, struct timespec end) {
-    return (long long)(end.tv_sec - start.tv_sec) * 1000000000LL +
+static long diff_ns(struct timespec start, struct timespec end) {
+    return (long)(end.tv_sec - start.tv_sec) * 1000000000LL +
            (end.tv_nsec - start.tv_nsec);
 }
 
@@ -193,7 +193,7 @@ static void draw(int rows, int cols, int finished) {
     fflush(stdout);
 }
 
-static void draw_timer(int rows, int cols, long long total, timer_mode mode) {
+static void draw_timer(int rows, int cols, long total, timer_mode mode) {
     const char *color = "";
     int c_row = rows / 2;
     int c_col = (cols - 8) / 2 + 1;
@@ -209,23 +209,23 @@ static void draw_timer(int rows, int cols, long long total, timer_mode mode) {
             color = "\x1b[32m";
         }
     }
-    long long hours = total / 3600;
-    long long mins = (total % 3600) / 60;
-    long long secs = total % 60;
-    printf("\x1b[%d;%dH%s%02lld:%02lld:%02lld\x1b[0m", c_row, c_col, color,
-           hours, mins, secs);
+    long hours = total / 3600;
+    long mins = (total % 3600) / 60;
+    long secs = total % 60;
+    printf("\x1b[%d;%dH%s%02ld:%02ld:%02ld\x1b[0m", c_row, c_col, color, hours,
+           mins, secs);
     fflush(stdout);
 }
 
 //===========================================================
 
 int main(void) {
-    int redraw = 1, finished = 1;
+    int redraw = 1, finished = 0;
     int rows = 0, cols = 0;
     char key;
-    long long last_shown = -1;
+    long last_shown = -1;
     timer_mode mode = MODE_COUNTDOWN; // hardcoded for now
-    long long duration = 20;
+    long duration = 20;
 
     struct timespec start, now;
     //   struct timespec {
@@ -250,8 +250,8 @@ int main(void) {
             return 1;
         }
 
-        long long elapsed = diff_ns(start, now) / 1000000000LL;
-        long long shown = elapsed;
+        long elapsed = diff_ns(start, now) / 1000000000LL;
+        long shown = elapsed;
 
         if (mode == MODE_COUNTDOWN) {
             shown = duration - elapsed;
